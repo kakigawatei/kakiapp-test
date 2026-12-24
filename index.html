@@ -495,7 +495,7 @@
     <div class="card" id="takeoutCard" style="display:none">
       <div class="row">
         <div class="ico">🥡</div>
-        <div class="body"><h2>持ち帰りを注文</h2><p class="muted" id="takeoutText"></p><p id="takeoutNow" style="display:none;margin:4px 0 0;font-weight:800;color:var(--red)"></p></div>
+        <div class="body"><h2>持ち帰りを注文</h2><p class="muted" id="takeoutText"></p><p id="takeoutNow" style="display:none;margin:4px 0 0;font-weight:800;color:var(--red)"></p><button type="button" id="tkReset" style="display:none;margin-top:8px;padding:9px 14px;border:1px solid var(--navy);border-radius:10px;background:#fff;color:var(--navy);font-size:14px;font-weight:700">🔄 最新の状態にする</button></div>
         <div class="side"><button class="small" id="btnGoTakeout">注文する</button><span class="chev">›</span></div>
       </div>
     </div>
@@ -2451,8 +2451,49 @@ window.addEventListener("message", (e) => {
   if (!tkFrame || e.source !== tkFrame.contentWindow || e.origin !== new URL(TK.url).origin || !e.data || e.data.type !== "kaki-takeout-orders" || !Array.isArray(e.data.orders)) return;
   const s = v => String(v == null ? "" : v).slice(0, 80), d = e.data;
   tkNow = { day: today(), title: s(d.title), pay: s(d.pay), ok: s(d.ok) || "とじる", seen: (tkNow && tkNow.seen) || [], orders: d.orders.slice(0, 20).map(o => ({ no: s(o.no), status: s(o.status), pickup: s(o.pickup), msg: s(o.msg) })) };
-  tkSave(); takeoutCardRender(); tkPopup();
+  tkSeenMsg(); tkSave(); takeoutCardRender(); tkPopup(); tkLive();
 });
+/* 途中経過の表示（2026-12-24 masa「Uber みたいに」）: iPhone＝上の丸い所とロック画面／Android＝通知。ストア版のアプリだけ（TakeoutLive が無ければ何もしない）。
+   アプリを閉じている間は注文サーバーが変えるので、その宛先を注文画面（iframe）に渡して登録する */
+const tkCap = window.Capacitor, tkOS = tkCap && tkCap.isNativePlatform && tkCap.isNativePlatform() && tkCap.isPluginAvailable("TakeoutLive") ? tkCap.getPlatform() : "";
+const tkPlug = tkOS ? tkCap.Plugins.TakeoutLive : null, tkShown = {}, tkTok = {}; let tkBusy = false, tkAsked = false;
+const tkId = no => (tkNow ? tkNow.day : today()).replace(/\D/g, "") + "-" + no;
+async function tkRegister(o) {   /* 同じ宛先は1回だけ登録する */
+  const id = tkId(o.no); if (!tkFrame || (tkOS === "ios" && !tkTok[id])) return;
+  const fcm = window.kakiTakeoutDevice && await window.kakiTakeoutDevice(false).catch(() => null), key = fcm + "|" + (tkTok[id] || ""); if (!fcm || tkShown[id].reg === key) return;
+  tkShown[id].reg = key; tkFrame.contentWindow.postMessage({ type: "kaki-live", id, no: o.no, kind: tkOS, fcm, token: tkTok[id], status: o.status }, new URL(TK.url).origin);
+}
+async function tkLive() {
+  if (!tkPlug || tkBusy || !tkNow) return; tkBusy = true;
+  try {
+    for (const o of tkNow.orders) {
+      const id = tkId(o.no), was = tkShown[id] || {};
+      if (o.status === "handed" || o.status === "cancelled") { if (was.st !== o.status) { tkShown[id] = { st: o.status }; await tkPlug.end({ id }); } continue; }
+      if (was.st !== o.status) {
+        if (tkOS === "android" && !tkAsked) { tkAsked = true; await window.kakiTakeoutDevice(true).catch(() => null); }
+        const r = await tkPlug.show({ id, no: o.no, status: o.status, pickup: o.pickup, shop: TK.storeName || "" });
+        tkShown[id] = { st: o.status, on: r.shown, reg: was.reg };
+      }
+      if (tkShown[id].on) await tkRegister(o);
+    }
+  } catch (e) {} finally { tkBusy = false; }
+}
+if (tkPlug) {
+  if (tkOS === "ios") tkPlug.addListener("token", e => { tkTok[e.id] = e.token; tkLive(); });
+  if (!tkActive()) tkPlug.end({}).catch(() => {});   /* 前の日の表示が残っていたら消す */
+}
+/* 表示のリセット（2026-12-24 masa「こういう時にリセットする方法は必要」）: 注文画面を開き直して、お店の今の状態を取り直す。注文そのものは取り消さない。
+   ①ホームのカードの「最新の状態にする」 ②注文が進んでいるのに画面を見ている間 75秒たよりが無ければ自動（注文画面を開いている時は、入れかけの品物が消えるのでしない） */
+let tkQuiet = 0, tkWait = null;
+function tkSeenMsg() { tkQuiet = 0; if (tkWait && ++tkWait.n >= 2) { clearTimeout(tkWait.t); tkWait = null; } }   /* 1通目は端末の控え・2通目がお店の今の状態 */
+function tkReset() {
+  if (tkWait) return; tkQuiet = 0;
+  if (tkFrame) tkFrame.remove(); tkFrame = null;
+  tkWait = { n: 0, t: setTimeout(() => { tkWait = null; takeoutCardRender(); const el = document.getElementById("takeoutNow"); el.style.display = ""; el.textContent = "今の状態を取れませんでした。電波を確かめて、もう一度押してください"; }, 25000) };
+  takeoutCardRender(); tkBack();
+}
+setInterval(() => { if (document.hidden || !takeoutOk() || !tkActive() || tkWait || document.getElementById("page-takeout").classList.contains("on")) { tkQuiet = 0; return; } if (++tkQuiet >= 5) tkReset(); }, 15000);
+document.getElementById("tkReset").onclick = tkReset;
 function tkBack() { if (!tkFrame && takeoutOk() && tkActive() && navigator.onLine !== false) { tkFrame = document.createElement("iframe"); tkFrame.title = "持ち帰りの注文"; tkFrame.src = TK.url; const b = document.getElementById("tkBox"); b.textContent = ""; b.appendChild(tkFrame); } }   /* 注文が進んでいる日にアプリを開き直した時は、裏で状態を見に行く */
 /* 長岡本店の来店記録（storeVisits）がある人だけに見せる（masa 2026-12-24）。注文サーバー側でも同じ記録を見て断る */
 function takeoutOk() { return !!(TK.enabled && TK.url && Number((store.s.storeVisits || {})[TK.store || "nagaoka"]) > 0); }
@@ -2460,6 +2501,8 @@ function takeoutCardRender() {
   document.getElementById("takeoutCard").style.display = takeoutOk() ? "" : "none";
   const o = takeoutOk() && tkNow && (tkNow.orders.find(x => x.status === "ready") || tkNow.orders.find(x => x.status === "new" || x.status === "accepted")), el = document.getElementById("takeoutNow");
   el.style.display = o ? "" : "none"; if (o) el.textContent = o.status === "ready" ? "🔔 " + o.no + " できあがりました！" : o.no + (o.status === "new" ? " お店が確認中" : " 作っています") + "（受け取り " + o.pickup + "）";
+  if (tkWait) { el.style.display = ""; el.textContent = "お店の今の状態を確かめています…"; }
+  document.getElementById("tkReset").style.display = o && !tkWait ? "" : "none";
   document.getElementById("btnGoTakeout").textContent = o ? "見る" : "注文する"; tkBack();
 }
 document.getElementById("takeoutText").textContent = (TK.storeName || "") + "限定のシステムです。お会計はスタッフへ";

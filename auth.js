@@ -1035,6 +1035,13 @@ window.kakiTakeoutAuth = async () => {
   return { uid: u.uid, idToken, pushToken: pushTo };
 };
 
+/* 持ち帰りの途中経過（2026-12-24）: この端末の宛先だけを返す。お知らせの設定（kakiPush）は変えない。ask＝Android だけ通知の許可を聞く */
+window.kakiTakeoutDevice = async (ask) => {
+  if (!pushPlugin) return null;
+  if (ask && await pushPerm(true) !== "granted") return null;
+  return await pushToken();
+};
+
 /* ---- 入口 ---- */
 
 /* 見張り: 認証の初期化が黙って止まったら、裏の画面を触らせずに知らせる（原因調査用） */
