@@ -174,6 +174,9 @@
   .capsule .shine { position: absolute; top: 14px; left: 20px; width: 26px; height: 14px; border-radius: 50%; background: rgba(255,255,255,.55); transform: rotate(-25deg); }
   #capHint { color: #f4efe6; font-size: 16px; font-weight: 700; letter-spacing: .1em; }
   .page { display: none; }
+  .tk-back button { border: none; background: none; color: var(--navy); font-size: 15px; font-weight: 700; padding: 10px 16px; min-height: 44px; }
+  #tkBox iframe { display: block; width: 100%; border: 0; background: #f6f4f0; }
+  #tkBox .muted { padding: 24px 16px; }
   .page.on { display: block; }
   .itemrow { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px dashed #eee; }
   /* 学校対抗 来店バトル（2026-09-21・masa の参考UIに準拠） */
@@ -489,8 +492,18 @@
         <div class="side"><button class="small" id="btnGoBoard">見る・投稿する</button><span class="chev">›</span></div>
       </div>
     </div>
+    <div class="card" id="takeoutCard" style="display:none">
+      <div class="row">
+        <div class="ico">🥡</div>
+        <div class="body"><h2>持ち帰りを注文</h2><p class="muted" id="takeoutText"></p></div>
+        <div class="side"><button class="small" id="btnGoTakeout">注文する</button><span class="chev">›</span></div>
+      </div>
+    </div>
   </main>
 </section>
+
+<!-- 持ち帰り注文（中身は注文サーバーの画面） -->
+<section class="page" id="page-takeout"><div class="tk-back"><button type="button" id="tkBack">‹ ホームへ</button></div><div id="tkBox"></div></section>
 
 <!-- ルーレット -->
 <section class="page" id="page-roulette">
@@ -1037,6 +1050,7 @@ function currentRank(visits) {
 
 function render() {
   const s = store.s;
+  try { takeoutCardRender(); } catch (e) {}   /* 持ち帰りの入口（スクリプト読み込み途中は飛ばす） */
   document.getElementById("bal").textContent = s.points || 0;
   const visits = (s.visits || []).length;
   document.getElementById("visitCount").textContent = visits;
@@ -1190,7 +1204,7 @@ document.getElementById("myPush").onchange = async (e) => {
 /* 通知をタップして開いたときの行き先（data.link）: タブ名ならそのタブ、https ならブラウザで開く */
 window.kakiOpenLink = (link) => {
   const page = String(link || "").replace(/^#/, "");
-  if (/^(home|team|roulette|gacha|pay|mypage|board)$/.test(page) && document.getElementById("page-" + page)) { show(page); if (page === "team" && typeof teamRender === "function") teamRender(true); return; }
+  if (/^(home|team|roulette|gacha|pay|mypage|board|takeout)$/.test(page) && document.getElementById("page-" + page)) { if (page === "takeout") { takeoutOpen(); return; } show(page); if (page === "team" && typeof teamRender === "function") teamRender(true); return; }
   if (/^https:\/\//.test(link)) window.open(link, "_blank");
 };
 
@@ -2389,6 +2403,35 @@ window.addEventListener("kakicrowd", () => { try { crowdRender(); } catch (e) {}
 setInterval(() => { try { crowdRender(); } catch (e) {} }, 30e3);   /* 古くなった・時間外になったを30秒ごとに見直す */
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") try { crowdRender(); } catch (e) {} });
 try { crowdRender(); } catch (e) {}
+
+/* ---- 持ち帰り注文（2026-12-24・試作） ----
+   注文サーバーの画面（config.takeout.url）を iframe で出し、会員の札（Firebase の ID トークン）だけを渡す。渡す相手は注文サーバーの画面だけ */
+const TK = (() => { const t = Object.assign({}, C.takeout || {}); const q = new URLSearchParams(location.search);
+  if (/\/kakiapp-test\//.test(location.pathname)) t.enabled = true;   /* 12/24 masa「ネットに出していいよ」＝テスト版だけボタンを出す。店に届くのは注文サーバーの APP_TESTERS だけ */
+  if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && !(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) && q.get("takeout")) { t.enabled = true; if (/^http:\/\/(localhost|127\.0\.0\.1):\d+\/app$/.test(q.get("takeoutUrl") || "")) t.url = q.get("takeoutUrl"); }
+  return t; })();
+let tkFrame = null;
+function takeoutSize() { if (!tkFrame) return; const top = tkFrame.getBoundingClientRect().top + window.scrollY, nav = document.querySelector("nav").offsetHeight; tkFrame.style.height = Math.max(360, window.innerHeight - top - nav) + "px"; tkFrame.style.marginBottom = (nav - parseFloat(getComputedStyle(document.body).paddingBottom || 0)) + "px"; }
+function takeoutOpen() {
+  if (!takeoutOk()) { show("home"); return; }
+  show("takeout");
+  const box = document.getElementById("tkBox");
+  if (navigator.onLine === false) { tkFrame = null; box.innerHTML = '<p class="muted">電波がつながらないため、注文画面を開けません。</p>'; return; }
+  if (!tkFrame) { box.textContent = ""; tkFrame = document.createElement("iframe"); tkFrame.title = "持ち帰りの注文"; tkFrame.src = TK.url; box.appendChild(tkFrame); }
+  takeoutSize();
+}
+window.addEventListener("resize", takeoutSize);
+window.addEventListener("message", async (e) => {
+  if (!tkFrame || e.source !== tkFrame.contentWindow || e.origin !== new URL(TK.url).origin || !e.data || e.data.type !== "kaki-takeout-auth") return;
+  const a = window.kakiTakeoutAuth ? await window.kakiTakeoutAuth().catch(() => null) : null;
+  if (tkFrame && tkFrame.contentWindow) tkFrame.contentWindow.postMessage(Object.assign({ type: "kaki-auth" }, a || {}), new URL(TK.url).origin);
+});
+/* 長岡本店の来店記録（storeVisits）がある人だけに見せる（masa 2026-12-24）。注文サーバー側でも同じ記録を見て断る */
+function takeoutOk() { return !!(TK.enabled && TK.url && Number((store.s.storeVisits || {})[TK.store || "nagaoka"]) > 0); }
+function takeoutCardRender() { document.getElementById("takeoutCard").style.display = takeoutOk() ? "" : "none"; }
+document.getElementById("takeoutText").textContent = (TK.storeName || "") + "限定のシステムです。お会計はスタッフへ";
+document.getElementById("btnGoTakeout").onclick = takeoutOpen;
+document.getElementById("tkBack").onclick = () => show("home");
 
 render();
 </script>

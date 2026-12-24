@@ -50,6 +50,9 @@ window.KAKI_CONFIG = {
     // 仙台連坊店（カメラ設置済み・営業時間と席数は未確認＝確かめてから enabled:true にする）
     // { storeId: "sendai", name: "仙台連坊店", doc: "crowd_sendai", enabled: false, counterMax: ?, tables: ?, perTable: 3, staleMin: 5, yellow: ?, red: ?, openText: "", hours: [] },
   ],
+  // 持ち帰り注文（2026-12-24 masa「始めて」・試作）。enabled:true でホームに「持ち帰りを注文」を出す。画面とメニューは注文サーバー（takeout-order-worker の /app）＝メニューを直してもアプリの出し直しは要らない
+  // 🟥 enabled は masa の OK が出るまで false。手元で見る時だけ localhost で ?takeout=1
+  takeout: { enabled: false, store: "nagaoka", storeName: "長岡本店", url: "https://kakigawatei-takeout.kakigawatei.workers.dev/app" },
   // 公式サイト・インスタ（マイページ下の「公式サイト・Instagram」・2026-10-18 お客様の要望）。店ごとのインスタは id で stores と対応
   links: {
     site: "https://kakigawatei.com/",

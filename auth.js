@@ -1026,6 +1026,15 @@ window.kakiPush = {
   disable: pushDisable,
 };
 
+/* 持ち帰り注文（2026-12-24）: 注文サーバーの画面に渡す会員の札と、通知ONの人だけこの端末の通知の宛先。index.html が注文サーバーの画面だけに渡す */
+window.kakiTakeoutAuth = async () => {
+  const u = auth.currentUser; if (!u || u.isAnonymous) return null;
+  const idToken = await withTimeout(u.getIdToken(), 10000, "idToken");
+  let pushTo = null;
+  if (pushPlugin && lsGet("kakiPush") === "on") { try { pushTo = await pushToken(); } catch (_) {} }
+  return { uid: u.uid, idToken, pushToken: pushTo };
+};
+
 /* ---- 入口 ---- */
 
 /* 見張り: 認証の初期化が黙って止まったら、裏の画面を触らせずに知らせる（原因調査用） */
