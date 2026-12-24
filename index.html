@@ -2410,6 +2410,10 @@ const TK = (() => { const t = Object.assign({}, C.takeout || {}); const q = new 
   if (/\/kakiapp-test\//.test(location.pathname)) t.enabled = true;   /* 12/24 masa「ネットに出していいよ」＝テスト版だけボタンを出す。店に届くのは注文サーバーの APP_TESTERS だけ */
   if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname) && !(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform()) && q.get("takeout")) { t.enabled = true; if (/^http:\/\/(localhost|127\.0\.0\.1):\d+\/app$/.test(q.get("takeoutUrl") || "")) t.url = q.get("takeoutUrl"); }
   return t; })();
+/* ストアのアプリ（TestFlight の試し版）: config.takeout.testers にある会員だけボタンを出す。会員番号そのものは書かず、SHA-256 で比べる */
+async function tkTester() { try { if (TK.enabled || !(TK.testers || []).length || !window.kakiTakeoutUid) return; const u = window.kakiTakeoutUid(); if (!u) return;
+  const h = [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(u)))].map(b => b.toString(16).padStart(2, "0")).join(""); if (TK.testers.includes(h)) { TK.enabled = true; takeoutCardRender(); } } catch (e) {} }
+{ let n = 0; const t = setInterval(() => { tkTester(); if (TK.enabled || ++n > 60) clearInterval(t); }, 2000); }
 let tkFrame = null;
 function takeoutSize() { if (!tkFrame) return; const top = tkFrame.getBoundingClientRect().top + window.scrollY, nav = document.querySelector("nav").offsetHeight; tkFrame.style.height = Math.max(360, window.innerHeight - top - nav) + "px"; tkFrame.style.marginBottom = (nav - parseFloat(getComputedStyle(document.body).paddingBottom || 0)) + "px"; }
 function takeoutOpen() {
@@ -2425,6 +2429,7 @@ window.addEventListener("message", async (e) => {
   if (!tkFrame || e.source !== tkFrame.contentWindow || e.origin !== new URL(TK.url).origin || !e.data || e.data.type !== "kaki-takeout-auth") return;
   /* 開き直した直後はログインの確認がまだ終わっていない → 札が取れるまで1秒おきに待つ（空で返すと、注文の状態が止まったままになる。12/24 T-04） */
   let a = null; const f = tkFrame; for (let i = 0; i < 60 && !a && f === tkFrame; i++) { if (i) await new Promise(r => setTimeout(r, 1000)); a = window.kakiTakeoutAuth ? await window.kakiTakeoutAuth().catch(() => null) : null; }
+  if (a) tkOwner(a.uid);
   if (tkFrame && tkFrame.contentWindow) tkFrame.contentWindow.postMessage(Object.assign({ type: "kaki-auth" }, a || {}), new URL(TK.url).origin);
 });
 /* できあがりのお知らせ（2026-12-24 masa「出来上がりの通知がアプリだとわかりにくい」）: どの画面にいても、いっぱいに出す＋音。
@@ -2450,18 +2455,25 @@ function tkSave() { try { localStorage.setItem(TKLS, JSON.stringify(tkNow)); } c
 window.addEventListener("message", (e) => {
   if (!tkFrame || e.source !== tkFrame.contentWindow || e.origin !== new URL(TK.url).origin || !e.data || e.data.type !== "kaki-takeout-orders" || !Array.isArray(e.data.orders)) return;
   const s = v => String(v == null ? "" : v).slice(0, 80), d = e.data;
-  tkNow = { day: today(), title: s(d.title), pay: s(d.pay), ok: s(d.ok) || "とじる", seen: (tkNow && tkNow.seen) || [], orders: d.orders.slice(0, 20).map(o => ({ no: s(o.no), status: s(o.status), pickup: s(o.pickup), msg: s(o.msg) })) };
-  tkSeenMsg(); tkSave(); takeoutCardRender(); tkPopup(); tkLive();
+  tkCart = !!d.cart;
+  tkNow = { uid: window.kakiTakeoutUid ? window.kakiTakeoutUid() : null, day: today(), title: s(d.title), pay: s(d.pay), ok: s(d.ok) || "とじる", seen: (tkNow && tkNow.seen) || [], orders: d.orders.slice(0, 20).map(o => ({ no: s(o.no), status: s(o.status), pickup: s(o.pickup), at: Number(o.at) || 0, msg: s(o.msg) })) };
+  tkSave(); takeoutCardRender(); tkPopup(); tkLive();
 });
 /* 途中経過の表示（2026-12-24 masa「Uber みたいに」）: iPhone＝上の丸い所とロック画面／Android＝通知。ストア版のアプリだけ（TakeoutLive が無ければ何もしない）。
    アプリを閉じている間は注文サーバーが変えるので、その宛先を注文画面（iframe）に渡して登録する */
 const tkCap = window.Capacitor, tkOS = tkCap && tkCap.isNativePlatform && tkCap.isNativePlatform() && tkCap.isPluginAvailable("TakeoutLive") ? tkCap.getPlatform() : "";
 const tkPlug = tkOS ? tkCap.Plugins.TakeoutLive : null, tkShown = {}, tkTok = {}; let tkBusy = false, tkAsked = false;
+/* 別の会員に替わったら、前の人の番号・お知らせ・途中経過を消す（12/24 監査） */
+function tkOwner(uid) { if (!uid || !tkNow || tkNow.uid === uid) return; if (tkNow.uid && tkFrame) { tkFrame.remove(); tkFrame = null; } tkWipe(); }
+function tkWipe() { tkNow = null; try { localStorage.removeItem(TKLS); } catch (e) {} for (const k in tkShown) delete tkShown[k]; tkPopup(); takeoutCardRender(); return tkPlug ? tkPlug.end({}).catch(() => {}) : Promise.resolve(); }
+window.kakiTakeoutWipe = tkWipe;
+{ let n = 0; const t = setInterval(() => { const u = window.kakiTakeoutUid && window.kakiTakeoutUid(); if (u) tkOwner(u); if (u || ++n > 60) clearInterval(t); }, 1000); }
 const tkId = no => (tkNow ? tkNow.day : today()).replace(/\D/g, "") + "-" + no;
 async function tkRegister(o) {   /* 同じ宛先は1回だけ登録する */
   const id = tkId(o.no); if (!tkFrame || (tkOS === "ios" && !tkTok[id])) return;
-  const fcm = window.kakiTakeoutDevice && await window.kakiTakeoutDevice(false).catch(() => null), key = fcm + "|" + (tkTok[id] || ""); if (!fcm || tkShown[id].reg === key) return;
-  tkShown[id].reg = key; tkFrame.contentWindow.postMessage({ type: "kaki-live", id, no: o.no, kind: tkOS, fcm, token: tkTok[id], status: o.status }, new URL(TK.url).origin);
+  if (tkShown[id].reg && tkShown[id].reg === tkShown[id].try && tkShown[id].tok === (tkTok[id] || "")) return;   /* 登録済み（お店のサーバーの返事が来た物） */
+  const fcm = window.kakiTakeoutDevice && await window.kakiTakeoutDevice(false).catch(() => null), key = fcm + "|" + (tkTok[id] || ""); if (!fcm || !tkShown[id]) return;
+  tkShown[id].try = key; tkShown[id].tok = tkTok[id] || ""; tkFrame.contentWindow.postMessage({ type: "kaki-live", id, no: o.no, kind: tkOS, fcm, token: tkTok[id], status: o.status }, new URL(TK.url).origin);
 }
 async function tkLive() {
   if (!tkPlug || tkBusy || !tkNow) return; tkBusy = true;
@@ -2471,38 +2483,58 @@ async function tkLive() {
       if (o.status === "handed" || o.status === "cancelled") { if (was.st !== o.status) { tkShown[id] = { st: o.status }; await tkPlug.end({ id }); } continue; }
       if (was.st !== o.status) {
         if (tkOS === "android" && !tkAsked) { tkAsked = true; await window.kakiTakeoutDevice(true).catch(() => null); }
-        const r = await tkPlug.show({ id, no: o.no, status: o.status, pickup: o.pickup, shop: TK.storeName || "" });
-        tkShown[id] = { st: o.status, on: r.shown, reg: was.reg };
+        const r = await tkPlug.show({ id, no: o.no, status: o.status, pickup: o.pickup, at: String(o.at || 0), shop: TK.storeName || "" });
+        tkShown[id] = { ...was, st: o.status, on: r.shown };
       }
       if (tkShown[id].on) await tkRegister(o);
     }
+    /* お店の一覧から消えた注文（渡してから30分など）の表示も残さない */
+    for (const id in tkShown) if (!tkShown[id].gone && !tkNow.orders.some(o => tkId(o.no) === id)) { tkShown[id].gone = true; await tkPlug.end({ id }); }
   } catch (e) {} finally { tkBusy = false; }
 }
 if (tkPlug) {
   if (tkOS === "ios") tkPlug.addListener("token", e => { tkTok[e.id] = e.token; tkLive(); });
   if (!tkActive()) tkPlug.end({}).catch(() => {});   /* 前の日の表示が残っていたら消す */
 }
-/* 表示のリセット（2026-12-24 masa「こういう時にリセットする方法は必要」）: 注文画面を開き直して、お店の今の状態を取り直す。注文そのものは取り消さない。
-   ①ホームのカードの「最新の状態にする」 ②注文が進んでいるのに画面を見ている間 75秒たよりが無ければ自動（注文画面を開いている時は、入れかけの品物が消えるのでしない） */
-let tkQuiet = 0, tkWait = null;
-function tkSeenMsg() { tkQuiet = 0; if (tkWait && ++tkWait.n >= 2) { clearTimeout(tkWait.t); tkWait = null; } }   /* 1通目は端末の控え・2通目がお店の今の状態 */
-function tkReset() {
-  if (tkWait) return; tkQuiet = 0;
-  if (tkFrame) tkFrame.remove(); tkFrame = null;
-  tkWait = { n: 0, t: setTimeout(() => { tkWait = null; takeoutCardRender(); const el = document.getElementById("takeoutNow"); el.style.display = ""; el.textContent = "今の状態を取れませんでした。電波を確かめて、もう一度押してください"; }, 25000) };
-  takeoutCardRender(); tkBack();
+/* 表示のリセット（2026-12-24 masa「こういう時にリセットする方法は必要」・監査で作り直し）: 注文画面はそのままで、お店の今の状態だけ取り直す（選びかけの品物を消さない）。注文は取り消さない。
+   ①ホームのカードの「最新の状態にする」 ②注文が進んでいて画面を見ている間、75秒取れていなければ自動。だめなら 75→150→300→600秒と間をあける。
+   押しても返事が無い時だけ、注文画面を開き直す（選びかけの品物がある時はしない） */
+let tkCart = false, tkWait = null, tkSeq = 0, tkOkAt = Date.now(), tkGap = 75;
+const tkSay = t => { const el = document.getElementById("takeoutNow"); el.style.display = ""; el.textContent = t; };
+function tkAskNew() { if (tkFrame && tkFrame.contentWindow) try { tkFrame.contentWindow.postMessage({ type: "kaki-refresh", n: tkSeq }, new URL(TK.url).origin); } catch (e) {} }
+function tkReset(auto) {
+  auto = auto === true; if (tkWait) return;
+  if (navigator.onLine === false) { if (!auto) tkSay("電波がつながっていません。つながってから、もう一度押してください"); return; }
+  tkSeq++; tkWait = { auto, made: !tkFrame, t: setTimeout(tkSlow, 12000) };
+  tkBack(); tkAskNew(); if (!auto) takeoutCardRender();
 }
-setInterval(() => { if (document.hidden || !takeoutOk() || !tkActive() || tkWait || document.getElementById("page-takeout").classList.contains("on")) { tkQuiet = 0; return; } if (++tkQuiet >= 5) tkReset(); }, 15000);
-document.getElementById("tkReset").onclick = tkReset;
+function tkSlow() {
+  const w = tkWait; if (!w) return;
+  if (!w.auto && !w.again) { w.again = true; if (!tkCart && !w.made) { tkFrame.remove(); tkFrame = null; tkBack(); } w.t = setTimeout(tkSlow, 15000); return; }
+  tkWait = null; tkOkAt = Date.now(); tkGap = Math.min(600, tkGap * 2); takeoutCardRender();
+  if (!w.auto) tkSay("今の状態を取れませんでした。電波を確かめて、もう一度押してください");
+}
+window.addEventListener("message", (e) => {
+  if (!tkFrame || e.source !== tkFrame.contentWindow || e.origin !== new URL(TK.url).origin || !e.data) return;
+  const d = e.data;
+  if (d.type === "kaki-live-ok" && tkShown[d.id]) { tkShown[d.id].reg = tkShown[d.id].try; return; }
+  if (d.type === "kaki-cart") { tkCart = !!d.cart; return; }
+  if (d.type === "kaki-takeout-auth" && tkWait && (tkWait.made || tkWait.again)) return tkAskNewOnce();   /* 開き直した画面が動き出した → 取り直しを頼む */
+  if (d.type === "kaki-takeout-orders" && !tkWait) { tkOkAt = Date.now(); return; }
+  if (d.type === "kaki-fresh" && tkWait && d.n === tkSeq) { clearTimeout(tkWait.t); tkWait = null; tkOkAt = Date.now(); tkGap = 75; takeoutCardRender(); }
+});
+function tkAskNewOnce() { if (tkWait.asked === tkFrame) return; tkWait.asked = tkFrame; tkAskNew(); }
+setInterval(() => { if (document.hidden || !takeoutOk() || !tkActive()) { tkOkAt = Date.now(); return; } if (!tkWait && Date.now() - tkOkAt > tkGap * 1000) tkReset(true); }, 5000);
+document.getElementById("tkReset").onclick = () => tkReset();
 function tkBack() { if (!tkFrame && takeoutOk() && tkActive() && navigator.onLine !== false) { tkFrame = document.createElement("iframe"); tkFrame.title = "持ち帰りの注文"; tkFrame.src = TK.url; const b = document.getElementById("tkBox"); b.textContent = ""; b.appendChild(tkFrame); } }   /* 注文が進んでいる日にアプリを開き直した時は、裏で状態を見に行く */
 /* 長岡本店の来店記録（storeVisits）がある人だけに見せる（masa 2026-12-24）。注文サーバー側でも同じ記録を見て断る */
 function takeoutOk() { return !!(TK.enabled && TK.url && Number((store.s.storeVisits || {})[TK.store || "nagaoka"]) > 0); }
 function takeoutCardRender() {
   document.getElementById("takeoutCard").style.display = takeoutOk() ? "" : "none";
-  const o = takeoutOk() && tkNow && (tkNow.orders.find(x => x.status === "ready") || tkNow.orders.find(x => x.status === "new" || x.status === "accepted")), el = document.getElementById("takeoutNow");
-  el.style.display = o ? "" : "none"; if (o) el.textContent = o.status === "ready" ? "🔔 " + o.no + " できあがりました！" : o.no + (o.status === "new" ? " お店が確認中" : " 作っています") + "（受け取り " + o.pickup + "）";
-  if (tkWait) { el.style.display = ""; el.textContent = "お店の今の状態を確かめています…"; }
-  document.getElementById("tkReset").style.display = o && !tkWait ? "" : "none";
+  const o = takeoutOk() && tkNow && (tkNow.orders.find(x => x.status === "ready") || tkNow.orders.find(x => x.status === "new" || x.status === "accepted") || tkNow.orders.find(x => x.status === "cancelled")), el = document.getElementById("takeoutNow");
+  el.style.display = o ? "" : "none"; if (o) el.textContent = o.status === "ready" ? "🔔 " + o.no + " できあがりました！" : o.status === "cancelled" ? o.no + " は取り消しになりました" : o.no + (o.status === "new" ? " お店が確認中" : " 作っています") + "（受け取り " + o.pickup + "）";
+  if (tkWait && !tkWait.auto) { el.style.display = ""; el.textContent = "お店の今の状態を確かめています…"; }
+  document.getElementById("tkReset").style.display = o && o.status !== "cancelled" && !(tkWait && !tkWait.auto) ? "" : "none";
   document.getElementById("btnGoTakeout").textContent = o ? "見る" : "注文する"; tkBack();
 }
 document.getElementById("takeoutText").textContent = (TK.storeName || "") + "限定のシステムです。お会計はスタッフへ";

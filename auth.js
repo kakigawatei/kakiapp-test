@@ -591,6 +591,7 @@ window.kakiSignOut = async function () {
     ready = false;
     try { await withTimeout(signOut(auth), 5000, "signOut"); } catch (e) { console.error(e); }
     localStorage.removeItem("kakiapp"); localStorage.removeItem("kakiapp_pending");
+    try { if (window.kakiTakeoutWipe) await withTimeout(window.kakiTakeoutWipe(), 2000, "takeoutWipe"); } catch (e) {}   /* 持ち帰りの番号・途中経過の表示も消す */
     location.reload();
   } finally { acting = false; }
 };
@@ -1027,6 +1028,7 @@ window.kakiPush = {
 };
 
 /* 持ち帰り注文（2026-12-24）: 注文サーバーの画面に渡す会員の札と、通知ONの人だけこの端末の通知の宛先。index.html が注文サーバーの画面だけに渡す */
+window.kakiTakeoutUid = () => { const u = auth.currentUser; return u && !u.isAnonymous ? u.uid : null; };
 window.kakiTakeoutAuth = async () => {
   const u = auth.currentUser; if (!u || u.isAnonymous) return null;
   const idToken = await withTimeout(u.getIdToken(), 10000, "idToken");
