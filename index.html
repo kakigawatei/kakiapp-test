@@ -2423,7 +2423,8 @@ function takeoutOpen() {
 window.addEventListener("resize", takeoutSize);
 window.addEventListener("message", async (e) => {
   if (!tkFrame || e.source !== tkFrame.contentWindow || e.origin !== new URL(TK.url).origin || !e.data || e.data.type !== "kaki-takeout-auth") return;
-  const a = window.kakiTakeoutAuth ? await window.kakiTakeoutAuth().catch(() => null) : null;
+  /* 開き直した直後はログインの確認がまだ終わっていない → 札が取れるまで1秒おきに待つ（空で返すと、注文の状態が止まったままになる。12/24 T-04） */
+  let a = null; const f = tkFrame; for (let i = 0; i < 60 && !a && f === tkFrame; i++) { if (i) await new Promise(r => setTimeout(r, 1000)); a = window.kakiTakeoutAuth ? await window.kakiTakeoutAuth().catch(() => null) : null; }
   if (tkFrame && tkFrame.contentWindow) tkFrame.contentWindow.postMessage(Object.assign({ type: "kaki-auth" }, a || {}), new URL(TK.url).origin);
 });
 /* できあがりのお知らせ（2026-12-24 masa「出来上がりの通知がアプリだとわかりにくい」）: どの画面にいても、いっぱいに出す＋音。
