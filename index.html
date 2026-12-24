@@ -495,7 +495,7 @@
     <div class="card" id="takeoutCard" style="display:none">
       <div class="row">
         <div class="ico">🥡</div>
-        <div class="body"><h2>持ち帰りを注文</h2><p class="muted" id="takeoutText"></p></div>
+        <div class="body"><h2>持ち帰りを注文</h2><p class="muted" id="takeoutText"></p><p id="takeoutNow" style="display:none;margin:4px 0 0;font-weight:800;color:var(--red)"></p></div>
         <div class="side"><button class="small" id="btnGoTakeout">注文する</button><span class="chev">›</span></div>
       </div>
     </div>
@@ -2426,9 +2426,41 @@ window.addEventListener("message", async (e) => {
   const a = window.kakiTakeoutAuth ? await window.kakiTakeoutAuth().catch(() => null) : null;
   if (tkFrame && tkFrame.contentWindow) tkFrame.contentWindow.postMessage(Object.assign({ type: "kaki-auth" }, a || {}), new URL(TK.url).origin);
 });
+/* できあがりのお知らせ（2026-12-24 masa「出来上がりの通知がアプリだとわかりにくい」）: どの画面にいても、いっぱいに出す＋音。
+   注文の画面（iframe）が今日の注文の番号と状態を送ってくる。とじた番号は覚えて、同じ番号では出さない */
+const TKLS = "kakiTakeoutNow"; let tkNow = null, tkAc = null;
+try { tkNow = JSON.parse(localStorage.getItem(TKLS) || "null"); if (tkNow && tkNow.day !== today()) tkNow = null; } catch (e) {}
+const tkActive = () => !!(tkNow && tkNow.orders.some(o => o.status !== "handed" && o.status !== "cancelled"));
+document.addEventListener("click", () => { try { if (!TK.enabled) return; tkAc = tkAc || new (window.AudioContext || window.webkitAudioContext)(); if (tkAc.state === "suspended") tkAc.resume(); } catch (e) {} });
+function tkChime() { try { if (navigator.vibrate) navigator.vibrate([300, 150, 300, 150, 500]); if (!tkAc) return;
+  for (let k = 0; k < 3; k++) [784, 988, 1319].forEach((f, i) => { const o = tkAc.createOscillator(), g = tkAc.createGain(), s = tkAc.currentTime + k * 1.3 + i * .18; o.frequency.value = f; g.gain.setValueAtTime(.0001, s); g.gain.exponentialRampToValueAtTime(.35, s + .02); g.gain.exponentialRampToValueAtTime(.0001, s + .55); o.connect(g).connect(tkAc.destination); o.start(s); o.stop(s + .6); }); } catch (e) {} }
+function tkPopup() {
+  const seen = (tkNow && tkNow.seen) || [], o = tkNow && tkNow.orders.find(x => x.status === "ready" && !seen.includes(x.no)); let el = document.getElementById("tkReady");
+  if (!o) { if (el) el.remove(); return; }
+  if (el && el.dataset.no === o.no) return; if (el) el.remove();
+  el = document.createElement("div"); el.id = "tkReady"; el.dataset.no = o.no; el.setAttribute("role", "alertdialog");
+  el.style.cssText = "position:fixed;inset:0;z-index:9000;background:var(--red);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;gap:14px";
+  const add = (txt, css, tag) => { const d = document.createElement(tag || "div"); d.textContent = txt; d.style.cssText = css; el.appendChild(d); return d; };
+  add("🥡", "font-size:64px;line-height:1"); add(tkNow.title, "font-size:30px;font-weight:800"); add(o.no, "font-size:92px;font-weight:800;line-height:1"); add(o.msg, "font-size:19px;font-weight:700;line-height:1.6"); add(tkNow.pay, "font-size:17px");
+  add(tkNow.ok, "margin-top:18px;width:100%;max-width:340px;padding:17px;border:none;border-radius:12px;background:#fff;color:var(--red);font-size:19px;font-weight:800", "button").onclick = () => { tkNow.seen = seen.concat(o.no); tkSave(); el.remove(); tkPopup(); };
+  document.body.appendChild(el); tkChime();
+}
+function tkSave() { try { localStorage.setItem(TKLS, JSON.stringify(tkNow)); } catch (e) {} }
+window.addEventListener("message", (e) => {
+  if (!tkFrame || e.source !== tkFrame.contentWindow || e.origin !== new URL(TK.url).origin || !e.data || e.data.type !== "kaki-takeout-orders" || !Array.isArray(e.data.orders)) return;
+  const s = v => String(v == null ? "" : v).slice(0, 80), d = e.data;
+  tkNow = { day: today(), title: s(d.title), pay: s(d.pay), ok: s(d.ok) || "とじる", seen: (tkNow && tkNow.seen) || [], orders: d.orders.slice(0, 20).map(o => ({ no: s(o.no), status: s(o.status), pickup: s(o.pickup), msg: s(o.msg) })) };
+  tkSave(); takeoutCardRender(); tkPopup();
+});
+function tkBack() { if (!tkFrame && takeoutOk() && tkActive() && navigator.onLine !== false) { tkFrame = document.createElement("iframe"); tkFrame.title = "持ち帰りの注文"; tkFrame.src = TK.url; const b = document.getElementById("tkBox"); b.textContent = ""; b.appendChild(tkFrame); } }   /* 注文が進んでいる日にアプリを開き直した時は、裏で状態を見に行く */
 /* 長岡本店の来店記録（storeVisits）がある人だけに見せる（masa 2026-12-24）。注文サーバー側でも同じ記録を見て断る */
 function takeoutOk() { return !!(TK.enabled && TK.url && Number((store.s.storeVisits || {})[TK.store || "nagaoka"]) > 0); }
-function takeoutCardRender() { document.getElementById("takeoutCard").style.display = takeoutOk() ? "" : "none"; }
+function takeoutCardRender() {
+  document.getElementById("takeoutCard").style.display = takeoutOk() ? "" : "none";
+  const o = takeoutOk() && tkNow && (tkNow.orders.find(x => x.status === "ready") || tkNow.orders.find(x => x.status === "new" || x.status === "accepted")), el = document.getElementById("takeoutNow");
+  el.style.display = o ? "" : "none"; if (o) el.textContent = o.status === "ready" ? "🔔 " + o.no + " できあがりました！" : o.no + (o.status === "new" ? " お店が確認中" : " 作っています") + "（受け取り " + o.pickup + "）";
+  document.getElementById("btnGoTakeout").textContent = o ? "見る" : "注文する"; tkBack();
+}
 document.getElementById("takeoutText").textContent = (TK.storeName || "") + "限定のシステムです。お会計はスタッフへ";
 document.getElementById("btnGoTakeout").onclick = takeoutOpen;
 document.getElementById("tkBack").onclick = () => show("home");
